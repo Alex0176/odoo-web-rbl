@@ -649,8 +649,44 @@ class IrHttp(models.AbstractModel):
     _inherit = "ir.http"
 
     @classmethod
+    def _rbl_schon_abgewiesen(cls):
+        """Wurde DIESE Anfrage schon abgewiesen -- oder ist ihr Cursor zu?
+
+        DIE FEHLERSEITE DARF NICHT NOCH EINMAL ABGEWIESEN WERDEN.
+
+        Weist ``_match`` eine gesperrte Adresse mit ``Forbidden`` ab, rendert
+        Odoo die Fehlerseite 403/404 im Website-Layout. Das ruft über
+        ``website._is_canonical_url`` -> ``ir.http._url_localized`` erneut
+        ``_match`` auf -- und die Prüfung hat dieselbe Anfrage ein zweites
+        Mal abgewiesen. Folge (Log 30.11.2026): "Couldn't render a template
+        for http status 403" (47x) und 404 (63x), Besucher bekamen 500
+        statt 403. Bei erschöpftem Verbindungspool kommt dazu, dass der
+        Cursor der Anfrage im zweiten Durchlauf schon geschlossen ist
+        ("cursor already closed" in ``Eintrag.ist_gesperrt``).
+
+        Gemerkt wird NUR die Abweisung (nicht jede Prüfung): Bei Anfragen,
+        die weiterlaufen, prüft jede Wegfindungsrunde weiter wie bisher.
+        Ein Fehler hier darf nie zum Fehler der Anfrage werden.
+        """
+        try:
+            if getattr(request, "_web_rbl_abgewiesen", False):
+                return True
+            return bool(request.env.cr.closed)
+        except Exception:  # noqa: BLE001
+            return False
+
+    @classmethod
+    def _rbl_abweisung_merken(cls):
+        try:
+            request._web_rbl_abgewiesen = True
+        except Exception:  # noqa: BLE001
+            pass
+
+    @classmethod
     def _match(cls, path_info):
         """Vor der Wegfindung: gesperrt? sondierend?"""
+        if cls._rbl_schon_abgewiesen():
+            return super()._match(path_info)
         try:
             antwort = cls._rbl_pruefen(path_info)
         except Exception:  # noqa: BLE001
@@ -665,6 +701,7 @@ class IrHttp(models.AbstractModel):
                               "unveraendert weiter.")
             antwort = None
         if antwort is not None:
+            cls._rbl_abweisung_merken()
             raise antwort
         return super()._match(path_info)
 
