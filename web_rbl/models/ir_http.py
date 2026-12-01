@@ -26,6 +26,7 @@ Datenbankzugriff über die Sperrprüfung hinaus, ohne Protokollzeile.
 import logging
 import re
 import secrets
+import time
 
 from werkzeug.exceptions import Forbidden
 
@@ -33,6 +34,9 @@ from odoo import models
 from odoo.http import request
 
 _logger = logging.getLogger(__name__)
+
+# Pfad -> (Seite vorhanden?, gueltig bis); je Datenbank und Pfad fuenf Minuten gemerkt
+_SEITEN_CACHE = {}
 
 # Muster, die eindeutig nach Sondierung aussehen. Bewusst eng gefasst:
 # Ein falsch erkannter Besucher ist teurer als eine übersehene Sonde.
@@ -1219,6 +1223,38 @@ class IrHttp(models.AbstractModel):
         re.I)
 
     @classmethod
+    def _rbl_seite_vorhanden(cls, pfad):
+        """True, wenn es unter ``pfad`` eine veroeffentlichte Webseite gibt.
+
+        Wer eine vorhandene Pflichtseite (z. B. /impressum) aufruft, ist kein
+        Scanner. Das Ergebnis wird fuenf Minuten je Datenbank und Pfad
+        gemerkt; jeder Fehler gilt als "nicht vorhanden" (der Abruf zaehlt
+        dann wie bisher).
+        """
+        try:
+            env = request.env if request else None
+        except Exception:  # noqa: BLE001
+            env = None
+        if env is None or "website.page" not in env:
+            return False
+        url = (pfad or "").split("?", 1)[0].split("#", 1)[0].rstrip("/") or "/"
+        jetzt = time.monotonic()
+        schluessel = (env.cr.dbname, url.lower())
+        gemerkt = _SEITEN_CACHE.get(schluessel)
+        if gemerkt and gemerkt[1] > jetzt:
+            return gemerkt[0]
+        try:
+            vorhanden = bool(env["website.page"].sudo().search_count([
+                ("url", "=ilike", url), ("is_published", "=", True)], limit=1))
+        except Exception:  # noqa: BLE001
+            _logger.exception("Web RBL: Seitenpruefung fuer %s fehlgeschlagen.", url)
+            vorhanden = False
+        if len(_SEITEN_CACHE) > 500:
+            _SEITEN_CACHE.clear()
+        _SEITEN_CACHE[schluessel] = (vorhanden, jetzt + 300)
+        return vorhanden
+
+    @classmethod
     def _rbl_muster(cls, pfad, Parameter=None):
         """(Name, Stufe) des ersten zutreffenden Musters, sonst ("", "").
 
@@ -1287,7 +1323,8 @@ class IrHttp(models.AbstractModel):
         # hier gar nicht gibt. Diese Pruefung steht ganz unten, damit
         # sie nie einem echten Muster vorgreift.
         if (cls.FEHLENDE_SEITEN.search(pfad)
-                and not cls.STATISCHE_DATEIEN.search(pfad.split("?", 1)[0])):
+                and not cls.STATISCHE_DATEIEN.search(pfad.split("?", 1)[0])
+                and not cls._rbl_seite_vorhanden(pfad)):
             stufe = ZAEHLEN
             if Parameter is not None:
                 gesetzt = Parameter.get_param(
