@@ -23,6 +23,8 @@ class TestPflichtseiteVorhanden(TransactionCase):
             return RblHttp._rbl_muster(pfad)[0]
 
     def test_vorhandene_seite_zaehlt_nicht(self):
+        if "website.page" not in self.env:
+            self.skipTest("website is not installed")  # web_rbl does not depend on website
         view = self.env["ir.ui.view"].create({
             "name": "t", "type": "qweb", "key": "web_rbl.t_impressum_test",
             "arch": "<t t-name='web_rbl.t_impressum_test'><div>x</div></t>"})
