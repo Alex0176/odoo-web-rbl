@@ -51,10 +51,17 @@ die Einschätzung eines Dritten.
 import bisect
 import ipaddress
 import logging
+import threading
+import time
 
-from odoo import api, fields, models, tools
+from odoo import api, fields, models
 
 _logger = logging.getLogger(__name__)
+
+# Zwischenspeicher je Datenbank, je Prozess: (Zeitpunkt, Bereiche). Siehe WebRblFremdliste._bereiche.
+CACHE_SEKUNDEN = 300
+_FREMD_CACHE = {}
+_FREMD_SPERRE = threading.Lock()
 
 
 class WebRblQuelle(models.Model):
@@ -182,6 +189,7 @@ class WebRblQuelle(models.Model):
                 "(%s neu, %s entfallen).",
                 quelle.name, len(bereiche), len(neu), len(weg))
         self.env.registry.clear_cache()
+        self.env["web.rbl.fremdliste"]._bereiche_leeren()
         return True
 
     def action_abgleichen(self):
@@ -206,8 +214,46 @@ class WebRblFremdliste(models.Model):
 
     # ------------------------------------------------------------------
     @api.model
-    @tools.ormcache()
     def _bereiche(self):
+        """Je Stufe sortierte, verschmolzene Bereiche -- je Prozess zwischengespeichert, UNABHAENGIG vom ormcache.
+
+        Der Aufbau kostet bei 50.000 Zeilen rund 0,4 s. Im ormcache wurde er bei einer Anfrage, die ueber
+        ``_url_localized`` hunderte Male die Wegfindung (und damit diese Pruefung) durchlaeuft, immer wieder neu
+        gebaut, sobald irgendein Vorgang die Zwischenspeicher leerte (am 02.12.2026 auf einer Installation:
+        drei Threads mit je 300 s CPU, danach Neustart durch das Zeitlimit). Deshalb: ein Eintrag je Datenbank mit
+        Ablaufzeit; ist er abgelaufen, baut genau EIN Thread neu, alle anderen bekommen bis dahin den alten Stand.
+        ``abgleichen`` markiert ihn als abgelaufen, andere Prozesse holen sich die Aenderung nach hoechstens
+        ``CACHE_SEKUNDEN`` (die Listen werden einmal am Tag abgeglichen).
+        """
+        name = self.env.cr.dbname
+        eintrag = _FREMD_CACHE.get(name)
+        if eintrag and time.monotonic() - eintrag[0] < CACHE_SEKUNDEN:
+            return eintrag[1]
+        # Ein alter Stand wird weiter ausgeliefert, solange ein anderer Thread neu baut; ohne alten Stand
+        # (erster Aufruf nach dem Start) wartet man auf den Bauenden.
+        if not _FREMD_SPERRE.acquire(blocking=eintrag is None):
+            return eintrag[1]
+        try:
+            eintrag = _FREMD_CACHE.get(name)
+            if eintrag and time.monotonic() - eintrag[0] < CACHE_SEKUNDEN:
+                return eintrag[1]
+            start = time.monotonic()
+            wert = self._bereiche_bauen()
+            _FREMD_CACHE[name] = (time.monotonic(), wert)
+            _logger.info("Web RBL: Fremdlisten neu aufgebaut (%.2f s)", time.monotonic() - start)
+            return wert
+        finally:
+            _FREMD_SPERRE.release()
+
+    @api.model
+    def _bereiche_leeren(self):
+        """Als abgelaufen markieren: der naechste Aufruf baut neu, die anderen bekommen bis dahin den alten Stand."""
+        eintrag = _FREMD_CACHE.get(self.env.cr.dbname)
+        if eintrag:
+            _FREMD_CACHE[self.env.cr.dbname] = (float("-inf"), eintrag[1])
+
+    @api.model
+    def _bereiche_bauen(self):
         """Je Stufe sortierte, verschmolzene Bereiche.
 
         Dieselbe Bauform wie bei der Freiliste, und aus demselben
