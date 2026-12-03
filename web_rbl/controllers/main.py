@@ -45,7 +45,7 @@ class WebRblController(http.Controller):
         if not self._token_gueltig(token):
             # 404 statt 403: Wer den Token nicht hat, soll nicht einmal
             # erfahren, dass es den Endpunkt gibt.
-            return request.not_found()
+            raise request.not_found()
 
         adressen = self._gesperrte()
         text = "\n".join(adressen)
@@ -77,7 +77,7 @@ class WebRblController(http.Controller):
         dauerhaft in eine Firewall haengen.
         """
         if not self._token_gueltig(token):
-            return request.not_found()
+            raise request.not_found()
         Eintrag = request.env["web.rbl.eintrag"].sudo()
         adressen = sorted({
             e["adresse"] for e in Eintrag.search_read(
@@ -98,7 +98,7 @@ class WebRblController(http.Controller):
     def liste_json(self, token=None, **kw):
         """Dieselbe Liste mit Zusatzangaben, für eigene Auswertungen."""
         if not self._token_gueltig(token):
-            return request.not_found()
+            raise request.not_found()
         import json
         Eintrag = request.env["web.rbl.eintrag"].sudo()
         jetzt = fields.Datetime.now()

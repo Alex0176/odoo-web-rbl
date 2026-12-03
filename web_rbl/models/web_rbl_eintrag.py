@@ -27,6 +27,7 @@ from dateutil.relativedelta import relativedelta
 
 from odoo import SUPERUSER_ID, _, api, fields, models
 from odoo.exceptions import UserError
+from psycopg2.pool import PoolError
 
 _logger = logging.getLogger(__name__)
 
@@ -397,6 +398,13 @@ class WebRblEintrag(models.Model):
                     land)
                 datensatz_id = eintrag.id if eintrag else False
                 cr.commit()
+        except PoolError:
+            # Verbindungspool voll (Ansturm): der Treffer geht verloren, ein
+            # voller Traceback je Treffer macht das Log nur noch unlesbar.
+            _logger.warning(
+                "Web RBL: Treffer fuer %s nicht verbucht, Verbindungspool voll.",
+                adresse)
+            return self.browse()
         except Exception:  # noqa: BLE001
             _logger.exception(
                 "Web RBL: Treffer fuer %s konnte nicht verbucht werden.",
