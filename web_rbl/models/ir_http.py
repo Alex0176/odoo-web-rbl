@@ -184,6 +184,32 @@ BEFUND = {
     "editor_konfig": "Suche nach Resten von Entwicklungswerkzeugen "
                      "(.vscode/sftp.json, .idea, .DS_Store, .htpasswd). "
                      "Dort liegen oft FTP-Zugangsdaten.",
+    "nullbyte": "Ein NUL-Byte (%00) im Pfad. Kein Browser und keine "
+                "Suchmaschine schickt das; es dient dazu, Dateiendungen "
+                "abzuschneiden oder Pruefungen zu umgehen. Ohne diese "
+                "Sperre fuehrte es in der Datenbankabfrage zu einem 500.",
+    "php_pfadinfo": "Ein PHP-Skript mit angehaengtem Pfad "
+                    "(/index.php/_environment). Das ist der Weg, ueber "
+                    "den Frameworks wie Laravel oder ThinkPHP "
+                    "angegriffen werden. Odoo hat kein PHP.",
+    "diagnosedatei": "Abruf von phpinfo, keyfile.json oder _environment: "
+                     "Dateien, die Zugangsdaten und Umgebung verraten, "
+                     "wenn sie falsch abgelegt wurden.",
+    "geraeteexploit": "Abruf von Pfaden aus Router-, Kamera- und "
+                      "Modem-Schwachstellen (boaform, GponForm, ubnt, "
+                      "luci) oder einer Shell-Datei. Odoo ist keines "
+                      "dieser Geraete.",
+    "verzeichnisraten": "Erraten eines Ordners, der bei uns nicht "
+                        "existiert (/backup, /old, /new, /wordpress). "
+                        "Zaehlt nur: Ein einzelner Treffer ist kein "
+                        "Beweis, aber Teil der Vorgeschichte.",
+    "wp_rest_abfrage": "WordPress-REST-Aufruf ueber ?rest_route=. Odoo hat "
+                       "keine solche Schnittstelle: eine Suche nach "
+                       "WordPress oder WooCommerce.",
+    "formraten": "Abruf von /html_editor/shape mit Pfaddaten eines "
+                 "SVG statt eines Dateinamens: Ein Crawler, der die "
+                 "Zeichenkette aus einem Bild als Adresse liest. Das "
+                 "endet im Kern in einem 500. Zaehlt nur.",
     "ausfuehrung": "Versuch, einen BEFEHL auszufuehren -- kein "
                    "Lesezugriff. Wer das probiert, will nicht sehen, "
                    "was da ist, sondern etwas tun. Der schwerste "
@@ -225,6 +251,9 @@ BEFUND = {
 }
 
 MUSTER = (
+    # Ein NUL-Byte hat keine harmlose Lesart (der Pfad ist hier schon
+    # dekodiert, deshalb beide Schreibweisen).
+    ("nullbyte", SPERREN, re.compile(r"\x00|%00", re.I)),
     ("traversal_ziel", SPERREN, re.compile(
         r"(\.\.(/|%2f|%252f|\\)+)[^?]*"
         r"(\.env|\.git|\.aws|\.ssh|passwd|shadow|id_rsa|"
@@ -568,6 +597,28 @@ MUSTER = (
         r"(^|/)(\.vscode/|\.idea/|sftp-config\.json$|sftp\.json$|"
         r"\.ftpconfig$|\.DS_Store$|\.npmrc$|\.htpasswd$|"
         r"\.bash_history$)", re.I)),
+
+    # ---- ERGAENZUNG 05.12.2026 (Sicherheitsrunde ueber alle Instanzen) ----
+    #
+    # Gemessen ueber sieben Tage auf allen Odoo-19-Instanzen: Diese
+    # Muster liefen bisher durch (404 oder 500, nie 403). Jedes ist so
+    # gewaehlt, dass es keine harmlose Lesart hat; die Namen der
+    # Pfade stammen aus echten Anfragen.
+    ("php_pfadinfo", SPERREN, re.compile(
+        r"\.php[0-9]?/", re.I)),
+    ("diagnosedatei", SPERREN, re.compile(
+        r"(^|/)(phpinfo|php_info|keyfile\.json|_environment)($|/|\?)", re.I)),
+    ("geraeteexploit", SPERREN, re.compile(
+        r"(^|/)(boaform|gponform|ubnt|picsdesc\.xml|nmaplowercheck[0-9]*|"
+        r"hedwig\.cgi|cgi-bin/luci)($|/|\?)"
+        r"|(^|/)(usr/)?s?bin/(ba|z|da)?sh($|\?)", re.I)),
+    # Zaehlen, nicht sperren: Ein Ordnername wie /new oder /old kann
+    # auch ein Tippfehler oder ein alter Link sein.
+    ("verzeichnisraten", ZAEHLEN, re.compile(
+        r"^/(backup|backups|bak|bk|old|oldsite|new|wordpress|wp1|wp2|"
+        r"temp|tmp|www|public_html)(/|$)", re.I)),
+    ("formraten", ZAEHLEN, re.compile(
+        r"^/html_editor/shape/[^?]*/[MmLlCcHhVvSsQqTtAa]-?[0-9]", re.I)),
 )
 
 # ---- DIE ABFRAGEZEICHENFOLGE --------------------------------------------
@@ -646,6 +697,8 @@ ABFRAGEMUSTER = (
     ("dateizugriff_abfrage", SPERREN, _DATEI),
     ("skript_injektion", SPERREN, _SKRIPT),
     ("cms_abfrage", SPERREN, _JOOMLA),
+    ("wp_rest_abfrage", SPERREN, re.compile(
+        r"(^|&)rest_route=/?(wp|wc|oembed|jetpack|contact-form-7)/", re.I)),
 )
 
 
