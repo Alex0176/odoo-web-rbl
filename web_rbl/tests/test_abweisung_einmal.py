@@ -79,3 +79,22 @@ class TestAbweisungEinmal(TransactionCase):
                 except Exception:  # noqa: BLE001
                     pass
         self.assertEqual(len(aufrufe), 2)
+
+
+@tagged("post_install", "-at_install")
+class TestFehlerseiteOhnePruefung(TransactionCase):
+    """Waehrend eine Fehlerseite gebaut wird, prueft ``_match`` nicht mehr."""
+
+    def test_fehlerbehandlung_merkt_die_anfrage(self):
+        http = self.env.registry["ir.http"]
+        anfrage = _anfrage()
+        eltern = http.__mro__[http.__mro__.index(RblHttp) + 1]
+        with patch(MODUL, anfrage), \
+                patch.object(RblHttp, "_rbl_anmeldefehler_pruefen", classmethod(lambda cls, e: None)), \
+                patch.object(eltern, "_handle_error", classmethod(lambda cls, e: "seite"), create=True):
+            self.assertFalse(http._rbl_schon_abgewiesen())
+            self.assertEqual(RblHttp._handle_error.__func__(http, Forbidden()), "seite")
+            self.assertTrue(http._rbl_schon_abgewiesen())
+            with patch.object(RblHttp, "_rbl_pruefen", classmethod(lambda cls, p: Forbidden())), \
+                    patch.object(eltern, "_match", classmethod(lambda cls, p: "weg"), create=True):
+                self.assertEqual(_match_dieses_moduls(http, "/tr/irgendwas"), "weg")

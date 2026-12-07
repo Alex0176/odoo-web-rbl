@@ -826,6 +826,11 @@ class IrHttp(models.AbstractModel):
             # Anmeldeversuch.
             _logger.exception(
                 "Web RBL: Anmeldefehler konnte nicht geprueft werden.")
+        # Ab hier wird eine Fehlerseite gebaut. Ihr Layout ruft ``_match``
+        # erneut auf (kanonische Adresse); eine Sperre, die erst der Fehler
+        # selbst ausgeloest hat (Falle bei 404), wuerde das Rendern abbrechen:
+        # "Couldn't render a template for http status 404" (Log 06.12.2026).
+        cls._rbl_abweisung_merken()
         return super()._handle_error(exception)
 
     @classmethod
