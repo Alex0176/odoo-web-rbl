@@ -881,6 +881,13 @@ class IrHttp(models.AbstractModel):
         if Parameter.get_param("web_rbl.aktiv", "1") != "1":
             return None
 
+        # RECHTSSEITEN WERDEN IMMER BEDIENT -- auch an gesperrte Adressen.
+        #
+        # Steht vor allem anderen: kein Zaehlen, kein Eintrag, kein 403.
+        # Begruendung und Grenzen bei ``RECHTSSEITEN`` weiter unten.
+        if cls._rbl_rechtsweg_frei(path_info, Parameter):
+            return None
+
         Herkunft = request.env["web.rbl.herkunft"].sudo()
         adresse = Herkunft.adresse()
         if not adresse or not Herkunft.sperrbar(adresse):
@@ -1280,6 +1287,72 @@ class IrHttp(models.AbstractModel):
         r"\.(svg|png|jpe?g|gif|webp|avif|ico|bmp|css|js|map|woff2?|ttf|otf|eot)$",
         re.I)
 
+    # RECHTSSEITEN: NIE 403, NIE GEZAEHLT, AUCH NICHT FUER GESPERRTE.
+    #
+    # Vorfall Dezember 2026: Der Pruefer von Google Play (Kennung
+    # "PlayStore-Google", 66.249.88.x / 64.233.172.x) rief
+    # ``/datenschutz`` auf fleet365.eu ab, wurde nach Sprache auf
+    # ``/en/datenschutz`` umgeleitet -- und bekam 403, weil die
+    # Seitenpruefung den Sprachvorsatz nicht kannte und
+    # ``pflichtseite_fehlt`` auf "sperren" stand. Zwei seiner Adressen
+    # standen danach dauerhaft auf der Liste; die App wurde wegen
+    # "Datenschutz-Link nicht erreichbar" abgelehnt. Am 16.12. waren
+    # ueber 700 Adressen allein wegen ``/<sprache>/impressum`` oder
+    # ``/<sprache>/datenschutz`` gesperrt.
+    #
+    # Eine Rechtsseite, die ein Pruefer, ein Gericht oder ein Kunde
+    # nicht abrufen kann, ist der groessere Schaden als ein Sammler,
+    # der sie liest. Deshalb ist diese Liste GENAU und KURZ: nur die
+    # kanonischen Pfade, wahlweise mit einem Sprachvorsatz
+    # (``/en/...``, ``/pt-br/...``). Alles andere -- ``/impressum.php``,
+    # ``/impressum/x``, ``/Impressum.html`` -- trifft hier nicht und
+    # laeuft wie bisher durch die Muster.
+    #
+    # Was NICHT ausgenommen wird: eine Abfragezeichenfolge mit einem
+    # Angriffsmuster (``/impressum?id=1 union select``). Wer das
+    # schickt, liest kein Impressum.
+    RECHTSSEITEN = re.compile(
+        r"^(?:/[a-z]{2,3}(?:[-_][a-z0-9@]{2,8})?)?"
+        r"/(?:datenschutz|impressum|konto-loeschen|robots\.txt|"
+        r"security\.txt|\.well-known/security\.txt)/?\Z", re.I)
+
+    # Was eine solche Seite zum Darstellen braucht: Odoos gebuendelte
+    # Stil- und Skriptdateien und die Bilder. ``/web/static`` und
+    # ``/website/static`` liefert Odoo ohnehin vor ``_match`` aus; sie
+    # stehen hier, damit die Regel auch gilt, wenn sich das aendert.
+    # Bewusst KEIN ``..`` und kein doppelter Schraegstrich -- und die
+    # Ausnahme gilt nur, wenn KEIN Muster zutrifft (siehe
+    # ``_rbl_rechtsweg_frei``): ``/web/static/../../.env`` bleibt eine
+    # Sonde.
+    RECHTSSEITEN_DATEIEN = re.compile(
+        r"^(?!.*(?:\.\.|//))"
+        r"/(?:web/(?:assets|image|static)|website/static)/", re.I)
+
+    # Sprachvorsatz, wie Odoo ihn vor einen Seitenpfad stellt.
+    SPRACHVORSATZ = re.compile(
+        r"^/[a-z]{2,3}(?:[-_][a-z0-9@]{2,8})?(?=/.)", re.I)
+
+    @classmethod
+    def _rbl_rechtsweg_frei(cls, pfad, Parameter=None):
+        """True, wenn diese Anfrage von der Sperrliste unberuehrt bleibt.
+
+        Gilt fuer die Rechtsseiten selbst und fuer die Dateien, die ihre
+        Darstellung braucht -- aber nie fuer eine Anfrage, auf die ein
+        Sondenmuster zutrifft, weder im Pfad noch in der Abfrage.
+        """
+        pfad = pfad or ""
+        if cls.RECHTSSEITEN.match(pfad):
+            pass
+        elif cls.RECHTSSEITEN_DATEIEN.match(pfad):
+            # ``pflichtseite_fehlt`` raet Seitennamen; unter einem
+            # Dateipfad (``/web/image/.../impressum``) sagt es nichts.
+            name = cls._rbl_muster(pfad, Parameter)[0]
+            if name and name != "pflichtseite_fehlt":
+                return False
+        else:
+            return False
+        return not cls._rbl_abfragemuster(Parameter)[0]
+
     @classmethod
     def _rbl_seite_vorhanden(cls, pfad):
         """True, wenn es unter ``pfad`` eine veroeffentlichte Webseite gibt.
@@ -1301,9 +1374,20 @@ class IrHttp(models.AbstractModel):
         gemerkt = _SEITEN_CACHE.get(schluessel)
         if gemerkt and gemerkt[1] > jetzt:
             return gemerkt[0]
+        # MIT UND OHNE SPRACHVORSATZ. ``website.page.url`` kennt nur
+        # ``/impressum``; abgerufen wird auf einer mehrsprachigen Seite
+        # aber ``/en/impressum``. Ohne diesen zweiten Versuch galt jede
+        # uebersetzte Pflichtseite als "gibt es nicht" (16.12.2026).
+        urls = [url]
+        ohne = cls.SPRACHVORSATZ.sub("", url, count=1)
+        if ohne != url:
+            urls.append(ohne)
+        bereich = [("url", "=ilike", u) for u in urls]
+        if len(bereich) == 2:
+            bereich.insert(0, "|")
         try:
-            vorhanden = bool(env["website.page"].sudo().search_count([
-                ("url", "=ilike", url), ("is_published", "=", True)], limit=1))
+            vorhanden = bool(env["website.page"].sudo().search_count(
+                [("is_published", "=", True)] + bereich, limit=1))
         except Exception:  # noqa: BLE001
             _logger.exception("Web RBL: Seitenpruefung fuer %s fehlgeschlagen.", url)
             vorhanden = False

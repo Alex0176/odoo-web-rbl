@@ -263,11 +263,27 @@ class IrHttp(models.AbstractModel):
         """
         antwort = super()._handle_error(exception)
         try:
-            if getattr(antwort, "status_code", 0) == 404:
+            if getattr(antwort, "status_code", 0) == 404 \
+                    and not cls._rbl_rechtsseite_angefragt():
                 cls._rbl_verhalten_merken(True)
         except Exception:  # noqa: BLE001
             _logger.exception("Web RBL: Fehlschlag nicht vermerkt.")
         return antwort
+
+    @classmethod
+    def _rbl_rechtsseite_angefragt(cls):
+        """Ein 404 auf ``/datenschutz`` o. ae. ist kein Scannerzeichen.
+
+        Nicht jede unserer Webseiten hat jede Rechtsseite (etwa
+        ``/konto-loeschen``); wer sie sucht, raet nicht. Gilt nur fuer
+        die Seiten selbst (``RECHTSSEITEN`` in ir_http.py), nicht fuer
+        Dateipfade -- wer ``/web/image/1..n`` durchzaehlt, zaehlt weiter.
+        """
+        try:
+            return bool(cls.RECHTSSEITEN.match(
+                request.httprequest.path or ""))
+        except Exception:  # noqa: BLE001
+            return False
 
     @classmethod
     def _post_dispatch(cls, response):
