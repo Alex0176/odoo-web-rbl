@@ -28,6 +28,8 @@ import re
 import secrets
 import time
 
+from datetime import datetime, timezone
+
 from werkzeug.exceptions import Forbidden
 
 from odoo import models
@@ -923,7 +925,7 @@ class IrHttp(models.AbstractModel):
         angebissen = Koeder.anbiss_pruefen(path_info, adresse)
         if angebissen:
             cls._rbl_hochrisiko(adresse, angebissen)
-            return cls._rbl_abweisen(Parameter)
+            return cls._rbl_abweisen(Parameter, adresse)
 
         muster, stufe = cls._rbl_muster(path_info, Parameter)
 
@@ -1029,7 +1031,7 @@ class IrHttp(models.AbstractModel):
         # keine zusätzliche Verbindung.
         if not freigestellt and Eintrag.ist_gesperrt(adresse):
             if sperren or muster:
-                return cls._rbl_abweisen(Parameter)
+                return cls._rbl_abweisen(Parameter, adresse)
             return None
 
         # 2. IST DIESE ANFRAGE SELBST EINE SONDE?
@@ -1141,7 +1143,7 @@ class IrHttp(models.AbstractModel):
             koeder = cls._rbl_koeder(adresse, path_info, muster)
             if koeder is not None:
                 return koeder
-            return cls._rbl_abweisen(Parameter)
+            return cls._rbl_abweisen(Parameter, adresse)
 
         # 3. Eine gewoehnliche Anfrage von einer noch nicht gesperrten
         #    Adresse: nichts zu tun. Der Fall "gelistet" ist oben unter
@@ -1579,15 +1581,31 @@ class IrHttp(models.AbstractModel):
         return _Koederantwort()
 
     @classmethod
-    def _rbl_abweisen(cls, Parameter):
+    def _rbl_abweisen(cls, Parameter, adresse=None):
         """Wie auf eine gesperrte Adresse geantwortet wird."""
         art = Parameter.get_param("web_rbl.antwort", "leise")
         if art == "forbidden":
-            return Forbidden()
-        return cls._rbl_leise()
+            return cls._rbl_forbidden(adresse)
+        return cls._rbl_leise(adresse)
 
     @classmethod
-    def _rbl_leise(cls):
+    def _rbl_forbidden(cls, adresse=None):
+        """403 mit der Adresse des Anfragenden im Text.
+
+        Wer fälschlich abgewiesen wird (Prüfer, Kunde hinter einem
+        Proxy), kann so seine Adresse und die Uhrzeit nennen, und wir
+        finden den Eintrag sofort im Protokoll. Die Adresse ist die des
+        Anfragenden selbst; werkzeug maskiert den Text für HTML.
+        """
+        if not adresse:
+            return Forbidden()
+        jetzt = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        return Forbidden(description=(
+            "You don't have the permission to access the requested "
+            "resource. Your IP address: %s. Time: %s." % (adresse, jetzt)))
+
+    @classmethod
+    def _rbl_leise(cls, adresse=None):
         """Ein schlichtes 403 ohne Vorlage.
 
         WARUM 403 UND NICHT 404 -- EIN IRRTUM UND SEINE KORREKTUR
@@ -1608,4 +1626,4 @@ class IrHttp(models.AbstractModel):
         Der Scanner erfährt damit zwar, dass hier etwas geschützt ist --
         das ist der Preis, und er ist ihn wert.
         """
-        return Forbidden()
+        return cls._rbl_forbidden(adresse)

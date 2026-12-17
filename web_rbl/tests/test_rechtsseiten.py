@@ -64,6 +64,8 @@ class TestRechtsseiten(TransactionCase):
         Param.set_param("web_rbl.aktiv", "1")
         Param.set_param("web_rbl.sperren_aktiv", "1")
         Param.set_param("web_rbl.muster.pflichtseite_fehlt", "sperren")
+        # unabhaengig vom Datenbestand (Standard waere "melden")
+        Param.set_param("web_rbl.muster.pflichtseite", "sperren")
         Param.set_param("web_rbl.koeder_aktiv", "0")
         # Die Pruefadresse darf keine Vorgeschichte haben (Test auf Datenkopie).
         self.env["web.rbl.eintrag"].sudo().search(
