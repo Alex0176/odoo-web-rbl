@@ -53,8 +53,8 @@ class WebRblFreiliste(models.Model):
 
     bereich = fields.Char(
         string="Adresse oder Netz", required=True, index=True,
-        help="Einzelne Adresse (81.223.169.254) oder Netz in "
-             "CIDR-Schreibweise (81.223.169.0/24). IPv6 ebenso.")
+        help="Einzelne Adresse (203.0.113.7) oder Netz in "
+             "CIDR-Schreibweise (198.51.100.0/24). IPv6 ebenso.")
     bemerkung = fields.Char(
         string="Bemerkung",
         help="Wem gehört das und warum steht es hier? In einem Jahr "
@@ -297,7 +297,7 @@ class WebRblFreiliste(models.Model):
 
         EINZURICHTEN
         ------------
-            web_rbl.freiliste_quelle_url    = http://10.10.10.105/...
+            web_rbl.freiliste_quelle_url    = https://liste.example.org/...
             web_rbl.freiliste_quelle_token  = <optional>
         """
         Parameter = self.env["ir.config_parameter"].sudo()

@@ -32,12 +32,12 @@ Odoo den falschen Eintrag, und dieses Modul mit ihm. Wer die Kette
 verlängert, muss ``x_for`` anpassen -- darauf weist die Prüfung unten
 hin, indem sie die Anzahl der Einträge in ``X-Forwarded-For`` meldet.
 
-VERTRAUTE PROXYS (web_rbl.vertraute_proxys, Vorgabe 10.10.40.1)
+VERTRAUTE PROXYS (web_rbl.vertraute_proxys, Vorgabe leer)
 ----------------------------------------------------------------
 Odoos ProxyFix springt nur an, wenn der Proxy auch X-Forwarded-Host
 sendet. Der HAProxy tut das nicht auf jedem Frontend; dann ist
 ``remote_addr`` der Proxy und das Modul war blind (30.09.2026: rund 430
-Anfragen von 10.10.40.1, alle unsperrbar). Deshalb liest das Modul die
+Anfragen vom Proxy, alle unsperrbar). Deshalb liest das Modul die
 Kette selbst, aber nur, wenn der TCP-Partner ein vertrauter Proxy ist:
 
 * Partner nicht vertraut, Kopfzeile vorhanden: Kopfzeile ignorieren
@@ -175,7 +175,7 @@ class WebRblHerkunft(models.AbstractModel):
         ``web_rbl.vertraute_proxys``, Komma-getrennt, Adressen oder Netze).
         Leer = alte Regel (Odoos ProxyFix entscheidet)."""
         roh = self.env["ir.config_parameter"].sudo().get_param(
-            "web_rbl.vertraute_proxys", "10.10.40.1")
+            "web_rbl.vertraute_proxys", "")
         netze = []
         for teil in (roh or "").split(","):
             teil = teil.strip()

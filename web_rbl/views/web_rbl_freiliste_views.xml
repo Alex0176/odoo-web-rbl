@@ -6,7 +6,7 @@
         <field name="model">web.rbl.freiliste</field>
         <field name="arch" type="xml">
             <list editable="bottom" decoration-muted="not aktiv">
-                <field name="bereich" placeholder="81.223.169.254 oder 10.10.0.0/16"/>
+                <field name="bereich" placeholder="203.0.113.7 oder 198.51.100.0/24"/>
                 <field name="quelle"/>
                 <field name="partner_id"/>
                 <field name="bemerkung" placeholder="Wem gehört das, und warum steht es hier?"/>
